@@ -1,0 +1,14 @@
+# Архитектура / Architecture
+
+- `audio.py`: local lossless WAV/FLAC loading, double-precision sample arrays, source hashing and atomic float64 export. Loading hashes before and after reading; sources are treated as immutable.
+- `metadata.py`: validates nonempty, ordered, non-overlapping masks, in generation-timeline sample coordinates; parses ACE-Step JSON and research manifests.
+- `align_core.py`: unmodified MIT-licensed Repaint Align FFT-NCC implementation (see `LICENSE-REPAINT-ALIGN`). `alignment.py` selects two independent, mask-free 0.8 s anchors and refines a supplied or cached initial offset by ±100 ms. NCC must be at least 0.98, with no Repaint Align warnings, and the two integer shifts must agree. The original, never MASTER, is the reference. Periodic/weak audio can be refused.
+- `boundaries.py`: searches up to 0.5 s on either side for 20 ms of exact numerical equality across every channel. The result includes the complete mask and is constrained by adjacent masks. The threshold is an engineering guard; no equivalence between objective identity and perceived splice quality is claimed.
+- `project.py`: independent headless state, source hashes, non-destructive accepted edits, interval conflict checking and undo/redo. No state is changed until `accept()` verifies the sources, alignment, bounds and conflicts. MASTER is rebuilt from the original, never altered in-place.
+- `scanner.py` / `scan_actions.py`: asynchronous periodic/manual discovery with SHA-256 source verification, duplicate exclusion, and project-scoped crop/offset; machine-specific folder settings use Qt QSettings. Playback and MASTER are not interrupted or modified.
+- `storage.py`: versioned JSON and atomic temporary-file replacement. Opening verifies hashes and recomputes every edit. Undo/redo is session-only.
+- `waveform.py` / `timeline.py`: cached multiresolution min/max envelopes and one shared scrollable Qt timeline. Only visible pixels are drawn.
+- `playback.py`: QAudioSink with a sequential QIODevice to stream float32 playback at the source rate/channel count; no source file is edited. The application refuses an unsupported audio device rather than doing its own resampling.
+- `window.py`, `window_layout.py`, `file_actions.py`, `edit_actions.py`, `transport_actions.py`, `workers.py`: Qt UI and background filesystem/DSP operations. Rebuilding MASTER after an edit runs off the UI thread. Waveform caches for loading are built in the worker. GUI state is disabled during a worker operation.
+
+The v0.1 editing policy refuses overlap of actual transfer ranges, whether edits come from the same or different generations. Existing ACE-Step waveform transitions are copied, not re-created; no new fade, stretching, pitch correction, automatic gain or adaptive aggressive processing is applied. Near track ends and around closely spaced masks, insufficient anchors are a deliberate refusal.
