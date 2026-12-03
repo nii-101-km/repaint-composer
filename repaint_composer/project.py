@@ -106,7 +106,8 @@ class Project:
             if not valid:
                 raise ValueError(f"Source file changed: {audio.path}")
 
-    def prepare_edit(self, track_id: str, region_index: int) -> Edit:
+    def prepare_edit(self, track_id: str, region_index: int,
+                     allow_conflicts: bool = False) -> Edit:
         """Compute a proposed edit without mutating project or history."""
         track = self.track(track_id)
         if type(region_index) is not int or not 0 <= region_index < len(track.regions):
@@ -119,7 +120,7 @@ class Project:
         start, end = safe_boundaries(self.original.samples, track.audio.samples, self.original.rate,
                                      track.regions, region, offset)
         conflicts = [edit for edit in self.edits if start < edit.end and end > edit.start]
-        if conflicts:
+        if conflicts and not allow_conflicts:
             item = conflicts[0]
             raise ConflictError(f"Conflict with accepted region {item.region_index + 1} of track "
                                 f"{self.track(item.track_id).name}.", item)
@@ -129,10 +130,12 @@ class Project:
         return Edit(track_id, region_index, start, end, offset, checks)
 
     def accept(self, track_id: str, region_index: int) -> Edit:
-        """Verify sources and atomically accept a non-overlapping repaint."""
+        """Atomically replace every edit overlapping a validated new repaint."""
         self.verify_sources()
-        edit = self.prepare_edit(track_id, region_index)
-        self._commit(self.edits + [edit])
+        edit = self.prepare_edit(track_id, region_index, allow_conflicts=True)
+        retained = [item for item in self.edits
+                    if not (edit.start < item.end and edit.end > item.start)]
+        self._commit(retained + [edit])
         self.track(track_id).cached_offset = edit.offset
         return edit
 

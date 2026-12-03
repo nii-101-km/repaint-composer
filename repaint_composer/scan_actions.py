@@ -136,6 +136,31 @@ class ScanActions:
         if self.project is not project or token != (self.scan_folder, project.scan_source_path,
                                                      project.scan_source_sha256, project.scan_offset):
             return
+        # A missing results folder may be a disconnected drive; do not remove tracks then.
+        removed = []
+        missing_used = 0
+        folder = Path(self.scan_folder).resolve()
+        if folder.is_dir():
+            for track in list(project.tracks):
+                path = track.audio.path
+                if not path.is_relative_to(folder) or path.exists():
+                    continue
+                if any(edit.track_id == track.id for edit in project.edits):
+                    missing_used += 1
+                    continue
+                project.tracks.remove(track)
+                project.invalidate_history_for(track.id)
+                self.timeline.cache.pop(track.id, None)
+                removed.append(track.id)
+        if removed:
+            self.dirty = True
+            if self.selection and self.selection[0] in removed:
+                self.selection = None
+                self.timeline.selected = None
+            self.timeline.conflict = None
+            self.timeline.conflict_edit = None
+            self.timeline.refresh_geometry()
+            self.refresh_controls()
         known = {track.audio.sha256 for track in project.tracks} | project.scan_ignored
         count = 0
         for item, waveform in matches:
@@ -159,6 +184,8 @@ class ScanActions:
             if unverifiable:
                 message += f"; source unavailable for {unverifiable} results, identity cannot be verified"
             self.statusBar().showMessage(message, 10000)
+        elif removed:
+            self.statusBar().showMessage(f"Removed missing generations: {len(removed)}", 10000)
         elif manual:
             message = "No new matching generations found"
             if unverifiable:
@@ -167,4 +194,7 @@ class ScanActions:
         elif unverifiable and unverifiable != self._last_unverified:
             self.statusBar().showMessage(
                 f"Auto-scan: source unavailable for {unverifiable} results, identity cannot be verified", 10000)
+        if missing_used:
+            self.statusBar().showMessage(
+                f"Missing files used by accepted edits: {missing_used}; restore them to save or edit", 15000)
         self._last_unverified = unverifiable

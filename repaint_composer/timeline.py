@@ -13,7 +13,7 @@ from .waveform import Waveform
 class Timeline(QWidget):
     """Draw synchronized waveforms and expose clicks on interactive repaint masks."""
 
-    region_clicked = Signal(str, int)
+    region_clicked = Signal(str, int, int)
     position_clicked = Signal(int, int)
     lane_height = 112
     top = 34
@@ -135,7 +135,7 @@ class Timeline(QWidget):
                 if region.start + offset <= sample < region.end + offset:
                     self.selected, self.conflict = (track.id, index), None
                     self.conflict_edit = None
-                    self.region_clicked.emit(track.id, index)
+                    self.region_clicked.emit(track.id, index, max(0, sample))
                     self.update()
                     return
         self.position = max(0, sample)

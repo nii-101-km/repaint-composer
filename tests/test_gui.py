@@ -101,6 +101,8 @@ class GuiTest(unittest.TestCase):
         self._click_mask(0, 1.7)
         self.assertEqual(self.window.selection, (self.window.project.tracks[0].id, 0))
         self.window.playback.play.assert_called_once()
+        self.assertEqual(self.window.playback.play.call_args.args[2], round(1.7 * 48000))
+        self.assertIsNone(self.window.preview_end)
         self.assertEqual(len(self.window.project.edits), 0)
         self.window.accept_selected()
         self._wait_worker()
@@ -110,17 +112,83 @@ class GuiTest(unittest.TestCase):
         self._wait_worker()
         self.assertEqual(len(self.window.project.edits), 2)
         self._click_mask(2, 1.7)
-        with patch.object(QMessageBox, "warning", return_value=QMessageBox.Ok):
-            self.window.accept_selected()
-            self._wait_worker()
+        previous = self.window.project.edits.copy()
+        self.window.accept_selected()
+        self._wait_worker()
         self.assertEqual(len(self.window.project.edits), 2)
-        self.assertEqual(self.window.timeline.conflict, self.window.selection)
+        self.assertEqual(self.window.project.edits[-1].track_id, self.window.selection[0])
         self.window.history()
         self._wait_worker()
-        self.assertEqual(len(self.window.project.edits), 1)
+        self.assertEqual(self.window.project.edits, previous)
         self.window.history(True)
         self._wait_worker()
         self.assertEqual(len(self.window.project.edits), 2)
+
+    def test_click_lane_plays_from_clicked_position(self):
+        """Clicks outside masks start the corresponding lane at the clicked time."""
+        view = self.window.timeline
+        for row, expected in ((0, "original"), (1, "master"), (2, "generation")):
+            with self.subTest(row=row):
+                self.window.playback.reset_mock()
+                pos = QPoint(round(4.5 * view.scale), view.top + row * view.lane_height + 55)
+                QTest.mouseClick(view, Qt.LeftButton, pos=pos)
+                self.app.processEvents()
+                self.assertEqual(self.window.current_source, expected)
+                self.window.playback.play.assert_called_once()
+                self.assertEqual(self.window.playback.play.call_args.args[2], 4.5 * 48000)
+                self.assertIsNone(self.window.preview_end)
+
+    def test_mask_click_uses_clicked_position_with_track_offset(self):
+        """Mask clicks select the track and play from the clicked timeline position."""
+        track = self.window.project.tracks[0]
+        track.approximate = 48000
+        self._click_mask(0, 2.7)
+        self.assertEqual(self.window.selection, (track.id, 0))
+        self.assertEqual(self.window.playback.play.call_args.args[2], round(2.7 * 48000))
+        self.assertEqual(self.window.playback.play.call_args.args[3], 48000)
+        self.assertIsNone(self.window.preview_end)
+        self.assertEqual(self.window.project.edits, [])
+
+    def test_save_project_adds_extension(self):
+        """Saving a project without an extension creates an rcproj file."""
+        with tempfile.TemporaryDirectory() as directory:
+            destination = str(Path(directory) / "project")
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(destination, "")):
+                self.window.save(True)
+                self._wait_worker()
+            self.assertTrue(Path(destination + ".rcproj").is_file())
+            self.assertEqual(self.window.project_path, destination + ".rcproj")
+
+    def test_save_project_added_extension_confirms_overwrite(self):
+        """Completing a project filename must not silently overwrite an existing file."""
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "project.rcproj"
+            destination.write_bytes(b"existing")
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(destination.with_suffix("")), "")):
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+                    self.window.save(True)
+            self.assertEqual(destination.read_bytes(), b"existing")
+            self.assertIsNone(self.window.project_path)
+
+    def test_export_suggests_name_and_adds_wav_extension(self):
+        """Export suggests an original-based WAV name and completes a missing suffix."""
+        with tempfile.TemporaryDirectory() as directory:
+            destination = str(Path(directory) / "result")
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(destination, "")) as dialog:
+                self.window.export()
+                self._wait_worker()
+            self.assertTrue(Path(destination + ".wav").is_file())
+            self.assertEqual(Path(dialog.call_args.args[2]).name, "original_master.wav")
+
+    def test_export_missing_extension_confirms_existing_file(self):
+        """Adding a missing extension must not silently overwrite an existing file."""
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "result.wav"
+            destination.write_bytes(b"existing")
+            with patch.object(QFileDialog, "getSaveFileName", return_value=(str(destination.with_suffix("")), "")):
+                with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+                    self.window.export()
+            self.assertEqual(destination.read_bytes(), b"existing")
 
     def test_add_real_flac_and_sidecar(self):
         """FLAC is offered in the chooser and its ACE-Step sidecar is imported."""
@@ -178,6 +246,29 @@ class GuiTest(unittest.TestCase):
             loop.exec()
             timer.stop()
             self.assertEqual(len(self.window.project.tracks), initial + 1)
+
+    def test_scan_removes_missing_unused_tracks_but_keeps_used_tracks(self):
+        """Only missing unused results are removed; accepted work remains intact."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = self.window.project
+            used_path, unused_path = root / "used.wav", root / "unused.wav"
+            for path in (used_path, unused_path):
+                path.write_bytes((self.audio_root / "variant_0.wav").read_bytes())
+            used = project.add_track(used_path, self.regions)
+            unused = project.add_track(unused_path, self.regions)
+            project.accept(used.id, 0)
+            used_path.unlink()
+            unused_path.unlink()
+            self.window.scan_folder = str(root)
+            token = (str(root), project.scan_source_path, project.scan_source_sha256,
+                     project.scan_offset)
+            self.window._scan_ready = (project, token, ([], 0), True)
+            self.window.flush_scan()
+            self.assertIn(used, project.tracks)
+            self.assertNotIn(unused, project.tracks)
+            self.assertEqual(project.edits[0].track_id, used.id)
+            self.assertIn("Missing files", self.window.statusBar().currentMessage())
 
     def test_scan_folder_choice_is_saved_on_this_computer(self):
         """The folder chooser remembers the path and provides a separate scan button."""

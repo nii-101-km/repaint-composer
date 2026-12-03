@@ -80,30 +80,62 @@ class ComposerTest(unittest.TestCase):
         self.project.redo()
         self.assertEqual(self.project.edits, [second])
 
-    def test_conflict_does_not_change_history(self):
-        """Overlapping replacements are refused atomically, including repeat accept."""
+    def test_failed_accept_does_not_change_history(self):
+        """A failed validation leaves accepted edits and undo history intact."""
         self.project.accept(self.track.id, 0)
         snapshot = self.project.master().copy(), self.project.edits.copy(), len(self.project.undo_stack)
-        with self.assertRaises(ValueError):
-            self.project.accept(self.track.id, 0)
+        with patch("repaint_composer.project.safe_boundaries", side_effect=ValueError("unsafe")):
+            with self.assertRaises(ValueError):
+                self.project.accept(self.track.id, 0)
         np.testing.assert_array_equal(self.project.master(), snapshot[0])
         self.assertEqual(self.project.edits, snapshot[1])
         self.assertEqual(len(self.project.undo_stack), snapshot[2])
         with self.assertRaises(ValueError):
             self.project.remove_track(self.track.id)
 
+    def test_replace_same_mask_is_atomic_and_undoable(self):
+        """A different generation replaces the same mask as a single history step."""
+        other = self.project.add_track(self.path, self.regions)
+        first = self.project.accept(self.track.id, 0)
+        before = self.project.master().copy()
+        second = self.project.accept(other.id, 0)
+        self.assertEqual(self.project.edits, [second])
+        self.project.undo()
+        self.assertEqual(self.project.edits, [first])
+        np.testing.assert_array_equal(self.project.master(), before)
+        self.project.redo()
+        self.assertEqual(self.project.edits, [second])
+
     def test_transition_only_conflict_from_different_generations(self):
-        """Non-overlapping masks still conflict when their transfer supports overlap."""
+        """Overlapping transition supports replace the old edit even if masks do not overlap."""
         left = (Region(2 * self.rate, int(2.5 * self.rate)),)
         right = (Region(int(2.54 * self.rate), 3 * self.rate),)
         a, b = self.root / "left.wav", self.root / "right.wav"
         self._write_generation(a, left)
         self._write_generation(b, right)
         one, two = self.project.add_track(a, left), self.project.add_track(b, right)
-        self.project.accept(one.id, 0)
-        with self.assertRaisesRegex(ValueError, "Conflict"):
-            self.project.accept(two.id, 0)
-        self.assertEqual(len(self.project.edits), 1)
+        old = self.project.accept(one.id, 0)
+        new = self.project.accept(two.id, 0)
+        self.assertEqual(self.project.edits, [new])
+        self.project.undo()
+        self.assertEqual(self.project.edits, [old])
+
+    def test_replace_multiple_overlapping_edits_in_one_step(self):
+        """A new long mask replaces all overlapping edits, and undo restores both."""
+        first = self.project.accept(self.track.id, 0)
+        second = self.project.accept(self.track.id, 1)
+        old_master = self.project.master().copy()
+        long_mask = (Region(2 * self.rate, int(5.5 * self.rate)),)
+        path = self.root / "long.wav"
+        self._write_generation(path, long_mask)
+        other = self.project.add_track(path, long_mask)
+        replacement = self.project.accept(other.id, 0)
+        self.assertEqual(self.project.edits, [replacement])
+        self.project.undo()
+        self.assertEqual(self.project.edits, [first, second])
+        np.testing.assert_array_equal(self.project.master(), old_master)
+        self.project.redo()
+        self.assertEqual(self.project.edits, [replacement])
 
     def test_missing_identity_near_one_boundary_is_rejected(self):
         """High correlation elsewhere cannot replace exact stereo boundary anchors."""

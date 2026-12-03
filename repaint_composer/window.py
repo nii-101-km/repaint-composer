@@ -22,7 +22,7 @@ class ComposerWindow(FileActions, EditActions, TransportActions, ScanActions, Wi
     def __init__(self):
         """Construct menus, transport, timeline and asynchronous workers."""
         super().__init__()
-        self.setWindowTitle("Repaint Composer v0.1")
+        self.setWindowTitle("Repaint Composer v0.2.0")
         self.resize(1280, 760)
         self.project = None
         self.master_audio = None

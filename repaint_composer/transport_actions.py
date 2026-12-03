@@ -6,25 +6,21 @@ from PySide6.QtWidgets import QInputDialog, QMessageBox
 class TransportActions:
     """Coordinate the shared cursor and non-blocking audio transport."""
 
-    def choose_region(self, track_id, index):
-        """Select and immediately preview a repaint with configurable context."""
+    def choose_region(self, track_id, index, position):
+        """Select a repaint and play from the clicked timeline position."""
         self.selection = (track_id, index)
         for number, track in enumerate(self.project.tracks):
             if track.id == track_id:
                 self.track_box.setCurrentIndex(number)
                 break
-        track = self.project.track(track_id)
-        region = track.regions[index]
-        offset = track.cached_offset if track.cached_offset is not None else track.approximate
-        padding = round(self.context_spin.value() * track.audio.rate)
-        self.timeline.position = max(0, region.start + offset - padding)
-        self.preview_end = region.end + offset + padding
+        self.timeline.position = max(0, position)
+        self.preview_end = None
         self.current_source = "generation"
         self.refresh_controls()
         self.play_current()
 
     def choose_position(self, row, position):
-        """Move the shared cursor and select the clicked lane's playback source."""
+        """Play the clicked lane from the selected position on the shared timeline."""
         self.pause_audio()
         self.timeline.position = position
         self.preview_end = None
@@ -35,7 +31,11 @@ class TransportActions:
         elif row >= 2 and row - 2 < len(self.project.tracks):
             self.track_box.setCurrentIndex(row - 2)
             self.current_source = "generation"
+        else:
+            self.update_time()
+            return
         self.update_time()
+        self.play_current()
 
     def switch_audio(self, source):
         """Switch playback source while preserving the current timeline position."""

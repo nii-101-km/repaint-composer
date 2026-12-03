@@ -127,6 +127,11 @@ class FileActions:
         path = None if save_as else self.project_path
         if not path:
             path, _ = QFileDialog.getSaveFileName(self, "Save project", "", "Repaint Composer (*.rcproj)")
+            if path and not Path(path).suffix:
+                path += ".rcproj"
+                if Path(path).exists() and QMessageBox.question(
+                        self, "Replace file", f"{Path(path).name} already exists. Replace it?") != QMessageBox.Yes:
+                    return
         if path:
             def complete(_):
                 self.project_path = path
@@ -138,9 +143,16 @@ class FileActions:
         """Export a deterministic float64 WAV without overwriting any source."""
         if not self.require_project():
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export MASTER", "", "WAV (*.wav)")
+        original = self.project.original.path
+        suggested = str(original.with_name(f"{original.stem}_master.wav"))
+        path, _ = QFileDialog.getSaveFileName(self, "Export MASTER", suggested, "WAV (*.wav)")
         if not path:
             return
+        if not Path(path).suffix:
+            path += ".wav"
+            if Path(path).exists() and QMessageBox.question(
+                    self, "Replace file", f"{Path(path).name} already exists. Replace it?") != QMessageBox.Yes:
+                return
         def write():
             self.project.verify_sources()
             inputs = [self.project.original.path] + [t.audio.path for t in self.project.tracks]
