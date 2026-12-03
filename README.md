@@ -1,5 +1,7 @@
 # Repaint Composer v0.2.0
 
+
+![Pavlusha, the Repaint Composer mascot, playing a xylophone](assets/pavlusha.png)
 A local Linux desktop application for selecting and safely inserting ACE-Step multi-mask repaint regions. The original is immutable; MASTER is rebuilt from non-overlapping accepted replacements. No network, account, telemetry, or GPU is required at runtime.
 
 This is an early build for human acceptance and listening, not proof of inaudible splices. Private demo audio must not be published.
